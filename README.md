@@ -1,7 +1,7 @@
 # Mika REAPER Bridge
 
 Inspect, play and edit REAPER projects on Windows using REAPER's built-in Lua and
-Python's standard library. Use each ReaperBridge folder with one running REAPER instance at a time.
+Python's standard library. The bridge works with one running REAPER instance at a time. Multiple project tabs are supported.
 
 ## First-time setup
 
