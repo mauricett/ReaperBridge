@@ -1,4 +1,4 @@
-# Mika REAPER Bridge
+# REAPER Bridge
 
 Control a running REAPER session on Windows from Python or PowerShell. You can
 inspect the timeline, control playback, arrange audio, write MIDI, adjust plugins
