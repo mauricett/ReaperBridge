@@ -40,6 +40,7 @@ end
 function M.status()
   local p, id, path = M.active()
   local s = M.state(p)
+  s.revision = reaper.GetProjectStateChangeCount(p)
   s.project_id, s.project_path = id, path or ""
   s.project_name, s.reaper_version = reaper.GetProjectName(p), reaper.GetAppVersion()
   s.track_count, s.track_names = reaper.CountTracks(p), {}

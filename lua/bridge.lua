@@ -1,10 +1,15 @@
--- @description Mika REAPER Bridge (timeline and playback)
+-- @description Mika REAPER Bridge (timeline, playback and edits)
 local here = debug.getinfo(1, "S").source:sub(2):match("^(.*[/\\])")
 local protocol = dofile(here .. "protocol.lua")
 local project = dofile(here .. "commands/project.lua")
 local timeline = dofile(here .. "commands/timeline.lua")
-local playback = dofile(here .. "commands/playback.lua")
+local position = dofile(here .. "position.lua")
+local playback = assert(loadfile(here .. "commands/playback.lua"))(position)
+local edits = dofile(here .. "commands/edits.lua")
+local items = dofile(here .. "commands/items.lua")
+local tracks = dofile(here .. "commands/tracks.lua")
 local commands = {
+  edit = edits(project, position, tracks, items),
   status = function(args)
     assert(#args == 0, "Unexpected arguments")
     return project.status()

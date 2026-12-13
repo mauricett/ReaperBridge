@@ -39,8 +39,8 @@ def _decode(data, session, rid):
     return reply["result"]
 
 
-def request(command="status", *args, project_id=None, timeout=4.0, runtime=RUNTIME):
-    version, body = encode_command(command, args, project_id)
+def request(command="status", *args, project_id=None, revision=None, timeout=4.0, runtime=RUNTIME):
+    version, body = encode_command(command, args, project_id, revision)
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Timeout must be finite and positive")
     session = _session(runtime)
@@ -53,8 +53,9 @@ def request(command="status", *args, project_id=None, timeout=4.0, runtime=RUNTI
     queued = False
     try:
         payload = f"{rid} {version} {expires} {body}".encode("ascii")
-        if len(payload) > 256:
-            raise ValueError("Request exceeds 256 bytes")
+        limit = 32768 if version == "v3" else 256
+        if len(payload) > limit:
+            raise ValueError(f"Request exceeds {limit} bytes")
         tmp.write_bytes(payload)
         while time.monotonic() < end:
             if not queued:

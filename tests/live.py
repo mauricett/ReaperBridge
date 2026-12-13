@@ -28,7 +28,7 @@ def exchange(rid, body):
 class Live(unittest.TestCase):
     def test_protocol(self):
         future = int(time.time()) + 30
-        for body, error in [("v1 1 status", "Expired"), ("v3 1 status", "Invalid"),
+        for body, error in [("v1 1 status", "Expired"), ("v4 1 status", "Invalid"),
                             (f"v1 {future} unknown", "Unknown")]:
             self.assertIn(error, exchange(uuid4().hex, body)["error"])
         rid = uuid4().hex

@@ -55,7 +55,7 @@ end
 
 return function(project, expected)
   local p, id, path = project.active(expected)
-  local result = {project_id=id, project_path=path or "", tracks={}, markers={}, regions={}}
+  local result = {revision=reaper.GetProjectStateChangeCount(p), project_id=id, project_path=path or "", tracks={}, markers={}, regions={}}
   -- Keep one synchronous snapshot bounded until paging is needed.
   local remaining = 2000
   local function reserve(n)

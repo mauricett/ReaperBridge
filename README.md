@@ -1,6 +1,6 @@
 # Mika REAPER Bridge
 
-Local timeline inspection and transport control on Windows. One running REAPER instance per checkout.
+Local timeline inspection, playback and editing on Windows. One running REAPER instance per checkout.
 Uses REAPER's embedded Lua and standard-library Python. No server, extensions or startup hooks.
 
 ## Start and inspect
@@ -83,21 +83,71 @@ for track in timeline["tracks"]:
         print(track["name"], item["start_seconds"], item["duration_seconds"])
 ```
 
+## Editing a stopped project
+
+Inspect the target tab first. Every edit requires its `project_id` and `revision`
+from status or timeline. Pass these as `--project` and `--revision` on the CLI.
+Use GUIDs from the timeline or a successful edit result for tracks and items.
+A stale revision, wrong tab, running transport or invalid target fails before editing.
+If the revision changes unexpectedly, inspect again and reconsider the edit.
+Revision is REAPER's state change counter, not a persistent version identifier.
+
+| Command and positional arguments | Effect |
+| --- | --- |
+| `add_track NAME` | Append a track without default FX. Returns `track_guid`. |
+| `rename_track TRACK NAME` | Set a single-line name up to 255 UTF-8 bytes. |
+| `lyrics TRACK START END TEXT [START END TEXT ...]` | Place 1–128 empty items with notes. Returns `item_guids` in input order. |
+| `import_audio TRACK START PATH` | Reference a full local WAV, MP3, FLAC, AIF, AIFF or OGG by absolute Windows path. Returns `item_guid` and duration. |
+| `move ITEM START [TRACK]` | Move an individual unlocked item, optionally to another track. |
+| `trim ITEM START END` | Shorten inside the original bounds. Accepts notes and single-take, non-looped audio without stretch markers or take envelopes. |
+| `split ITEM POS` | Split inside the item. Returns `left_guid` and `right_guid`. |
+| `undo EDIT_ID` | Undo only if this session's matching edit is still on top of the project's undo stack. |
+
+Positions are absolute seconds or BAR:BEAT. These are direct item edits. They do
+not ripple other clips or move grouped items together. Keep source files available.
+REAPER may create peak caches. The bridge never saves the project or rewrites media.
+
+Example for the disposable test tab, after checking the project and stopping playback:
+
+```python
+from pathlib import Path
+from reaper_bridge import request
+
+s = request()
+if Path(s["project_path"]) != Path("tests/BridgeCheck.RPP").resolve():
+    raise RuntimeError("Open the disposable test tab first")
+target = s["project_id"]
+track = request("add_track", "Words", project_id=target, revision=s["revision"])
+batch = request("lyrics", track["track_guid"],
+                "1:1", "1:2", "Left foot.", "1:2", "1:3", "Right foot.",
+                project_id=target, revision=track["revision"])
+request("undo", batch["edit_id"], project_id=target, revision=batch["revision"])
+```
+
+Each edit creates a named undo block. The example undoes both lines together
+and leaves the new track. Undo requires REAPER undo history. If a setter fails,
+Lua attempts rollback only if its own label is on top. Check the timeline on error
+or timeout. An undo block does not guarantee atomicity.
+
 ## Protocol
 
 Version 1 retains status and stop. Version 2 uses the same envelope with `v2`
 and positional arguments after the command, separated by single spaces. Example
-body after the deadline: `seek <project_id> 3:2.5`. No paths or scripts are accepted.
+body after the deadline: `seek <project_id> 3:2.5`.
+Version 3 uses `v3 <expiry> edit <project_id> <revision> <operation> <args...>`
+after the request UUID. GUIDs are compact lowercase hex. Names, paths and notes
+are UTF-8 encoded as hex with an x prefix. No arbitrary code dispatch.
 
 - `lua/bridge.lua` owns the lifecycle and allowlist. It polls about every 100 ms via
   `defer`. `lua/transport.lua` handles files. `lua/protocol.lua` validates and encodes.
-  `lua/commands/` contains project, timeline and playback modules. Python entry points live in `reaper_bridge/`.
+  `lua/commands/` contains inspection, playback and edit modules. Python entry points live in `reaper_bridge/`.
 - `runtime/active` contains a fresh 32-digit lowercase hex session GUID.
   Clients publish ASCII `<uuidhex> v1 <expiry_unix_seconds> <command>` without newline
   into `<session>.req` via a same-directory rename. Windows refuses to overwrite a
   pending request. Other callers wait up to the timeout. No FIFO guarantee.
 - Lua removes the request before dispatch, checks expiry and remembers executed IDs
-  until shutdown. Requests without a usable ID or over 256 bytes are dropped.
+  until shutdown. The v1/v2 limit is 256 bytes. Missing usable IDs and requests
+  over 32 KiB (the v3 limit) are dropped.
   It publishes UTF-8 JSON in `<session>.<uuidhex>.json` by rename. Python checks
   both identifiers and reads either `result` or `error`, then removes the reply.
   Empty Lua tables encode as arrays. Only use dense arrays or string-keyed records.
@@ -117,10 +167,8 @@ python -m tests.live -v   # requires a running bridge and no other clients
 For the opt-in transport test, open `tests/BridgeCheck.RPP` in a new tab,
 keep it active and stopped, and run `python -m tests.transport_live -v`.
 This exercises actual playback, selection and looping in the silent fixture.
-Close the fixture without saving. The test refuses other project paths.
-
-Future commands belong in domain modules (items, FX, routing, envelopes, renders).
-Before enabling media edits, validate the active
-project and target GUIDs immediately before changing anything, group edits in named
-project undo blocks, and test in a disposable project. Keep analysis in Python and
-use bounded work per tick. No arbitrary code dispatch.
+Run `python -m tests.edits_live -v` on the same clean, stopped fixture for
+track, lyric, silent WAV, duplicate delivery, refusal and undo tests. Leave the tab
+alone during the tests. Both suites check the fixture path. The edit suite compares
+the restored timeline with its initial snapshot. Test WAVs remain in ignored
+`runtime/` so REAPER can redo. Close the fixture without saving before cleanup.

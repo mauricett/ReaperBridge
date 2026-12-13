@@ -34,10 +34,10 @@ return function(root, session)
   function M.receive()
     local f = io.open(inbox, "rb")
     if not f then return end
-    local data = f:read(257)
+    local data = f:read(32769)
     f:close()
     if not os.remove(inbox) then return end
-    if data and #data <= 256 then return data end
+    if data and #data <= 32768 then return data end
   end
 
   function M.respond(id, data)

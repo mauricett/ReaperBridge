@@ -32,24 +32,27 @@ function M.dispatch(raw, session, commands, seen)
   if not id or #id ~= 32 then return end -- no safe reply address
   local reply = {id=id, session=session}
   local version, deadline, command, suffix =
-    raw:match("^[a-f0-9]+ (v[12]) (%d+) ([a-z_]+)(.*)$")
+    raw:match("^[a-f0-9]+ (v[123]) (%d+) ([a-z_]+)(.*)$")
   local args = {}
   if suffix and suffix ~= "" then
     for word in suffix:gmatch("[^ ]+") do args[#args+1] = word end
-    if version ~= "v2" or suffix ~= " " .. table.concat(args, " ")
-        or suffix:find("[^ a-z0-9.:]") then deadline = nil end
+    if version == "v1" or suffix ~= " " .. table.concat(args, " ")
+        or suffix:find("[^ a-z0-9.:_]") then deadline = nil end
   end
   if seen[id] then
     reply.error = "Duplicate request"
   elseif not deadline then
     reply.error = "Invalid request"
+  elseif version ~= "v3" and #raw > 256 then
+    reply.error = "Oversize request"
   elseif os.time() >= tonumber(deadline) then
     reply.error = "Expired request"
-  elseif not commands[command] or (version == "v1" and command ~= "status" and command ~= "stop") then
+  elseif not commands[command] or (version == "v3") ~= (command == "edit")
+      or (version == "v1" and command ~= "status" and command ~= "stop") then
     reply.error = "Unknown command"
   else
     seen[id] = true
-    local ok, result = pcall(commands[command], args)
+    local ok, result = pcall(commands[command], args, id)
     if ok then reply.result = result else reply.error = tostring(result) end
   end
   local ok, data = pcall(encode, reply)
