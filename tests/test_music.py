@@ -115,3 +115,39 @@ class Music(unittest.TestCase):
         with self.assertRaises(BridgeError):
             s.rows("fx_params", self.track, self.fx)
         self.assertEqual(s.revision, 1)
+
+    @patch("reaper_bridge.music.request")
+    def test_helpers(self, call):
+        project = Project(dict(project_id=self.project, revision=8))
+        clip = dict(item_guid=self.track, take_guid=self.fx)
+        call.return_value = {"revision": 12}
+        project.set_notes(clip, {1: Note(0, 1, "B#3", 1, 16), 0: Note(1, 2, "Cb4")})
+        call.assert_called_with("set_notes", self.track, self.fx, 1, 0, 1, 60, 1, 16,
+                                0, 1, 2, 59, 100, 1, project_id=self.project, revision=8, timeout=4.0)
+        call.return_value = {"revision": 13}
+        project.set_fx_params(self.track, self.fx, {3: 0.5, 0: 1})
+        call.assert_called_with("set_fx_params", self.track, self.fx, 3, 0.5, 0, 1,
+                                project_id=self.project, revision=12, timeout=4.0)
+        call.return_value = {"revision": True}
+        with self.assertRaises(BridgeError):
+            project.delete_notes(clip, [0])
+        self.assertEqual(project.revision, 13)
+        self.assertEqual(call.call_count, 3)
+
+    @patch("reaper_bridge.music.request")
+    def test_bad_pages(self, call):
+        state = dict(project_id=self.project, revision=1)
+        project = Project(state)
+        for change in (dict(project_id=self.fx), dict(revision=True), dict(notes=None),
+                       dict(next_offset=0), dict(next_offset=2), dict(next_offset=True),
+                       dict(notes=[], next_offset=1), dict(truncated=True)):
+            call.return_value = dict(dict(state, notes=[{}]), **change)
+            with self.subTest(change=change), self.assertRaises(BridgeError):
+                project.rows("midi_notes", self.track)
+        self.assertEqual(call.call_count, 8)
+        for method, args in [(project.edit, ("play",)), (project.read, ("add_track",)),
+                             (project.rows, ("track_mix", self.track)),
+                             (project.rows, ("midi_notes", self.track, 0))]:
+            with self.assertRaises(ValueError):
+                method(*args)
+        self.assertEqual(call.call_count, 8)

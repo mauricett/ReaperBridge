@@ -20,20 +20,38 @@ def _session(root):
         session = (root / "active").read_text(encoding="ascii")
     except FileNotFoundError:
         raise BridgeError("Bridge offline. Run lua/bridge.lua in REAPER.") from None
+    except UnicodeError as exc:
+        raise BridgeError("Invalid bridge session") from exc
     if not re.fullmatch("[0-9a-f]{32}", session):
         raise BridgeError("Invalid bridge session")
     return session
 
 
+def _record(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("Duplicate response key")
+    return record
+
+
+def _finite(text):
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite response number")
+    return number
+
+
 def _decode(data, session, rid):
     try:
-        reply = json.loads(data)
-    except (ValueError, UnicodeError) as exc:
+        reply = json.loads(data, object_pairs_hook=_record, parse_float=_finite, parse_constant=_finite)
+    except (ValueError, RecursionError) as exc:
         raise BridgeError("Malformed reply") from exc
     if not isinstance(reply, dict) or reply.get("session") != session or reply.get("id") != rid:
         raise BridgeError("Reply session or ID mismatch")
     if "error" in reply:
-        raise BridgeError(str(reply["error"]))
+        if "result" in reply or not isinstance(reply["error"], str) or not reply["error"]:
+            raise BridgeError("Malformed reply")
+        raise BridgeError(reply["error"])
     if not isinstance(reply.get("result"), dict):
         raise BridgeError("Missing result")
     return reply["result"]

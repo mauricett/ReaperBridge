@@ -12,14 +12,14 @@ local function set_range(p, loop, first, last)
 end
 
 local actions = {
-  play = function(p, flags)
-    if flags & 1 == 0 or flags & 2 ~= 0 then reaper.OnPlayButtonEx(p) end
+  play = function(p, state)
+    if not state.playing or state.paused then reaper.OnPlayButtonEx(p) end
   end,
-  pause = function(p, flags)
-    if flags & 1 ~= 0 and flags & 2 == 0 then reaper.OnPauseButtonEx(p) end
+  pause = function(p, state)
+    if state.playing and not state.paused then reaper.OnPauseButtonEx(p) end
   end,
-  halt = function(p, flags)
-    if flags ~= 0 then reaper.OnStopButtonEx(p) end
+  halt = function(p, state)
+    if state.flags ~= 0 then reaper.OnStopButtonEx(p) end
   end,
   seek = function(p, _, target)
     reaper.SetEditCurPos2(p, position(p, target), false, true)
@@ -39,8 +39,8 @@ return function(project, command, args)
   local count = range and (args[2] == "clear" and 1 or 2) or (single and 1 or 0)
   assert(#args == count + 1, "Expected project ID and correct argument count")
   local p = project.active(args[1])
-  local flags = reaper.GetPlayStateEx(p)
-  assert(flags & 4 == 0, "Transport locked during recording")
-  action(p, flags, args[2], args[3])
+  local state = project.playback(p)
+  assert(not state.recording, "Transport locked during recording")
+  action(p, state, args[2], args[3])
   return project.state(p)
 end

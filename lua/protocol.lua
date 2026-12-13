@@ -29,7 +29,7 @@ end
 
 function M.dispatch(raw, session, commands, seen)
   local id = raw:match("^([a-f0-9]+) ")
-  if not id or #id ~= 32 then return end -- no safe reply address
+  if not id or #id ~= 32 or #raw > 32768 then return end -- no safe reply address
   local reply = {id=id, session=session}
   local version, deadline, command, suffix =
     raw:match("^[a-f0-9]+ (v[123]) (%d+) ([a-z_]+)(.*)$")
@@ -48,7 +48,7 @@ function M.dispatch(raw, session, commands, seen)
   elseif os.time() >= tonumber(deadline) then
     reply.error = "Expired request"
   elseif not commands[command] or (version == "v3") ~= (command == "edit")
-      or (version == "v1" and command ~= "status" and command ~= "stop") then
+      or (version == "v1") ~= (command == "status" or command == "stop") then
     reply.error = "Unknown command"
   else
     seen[id] = true

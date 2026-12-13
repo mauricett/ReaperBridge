@@ -41,7 +41,12 @@ return function(root, session)
   end
 
   function M.respond(id, data)
-    publish(root .. session .. "." .. id .. ".json", data)
+    local path = root .. session .. "." .. id .. ".json"
+    -- A duplicate can arrive before the first reply is collected. Preserve
+    -- that outcome and avoid a fatal rename collision on Windows.
+    local pending = io.open(path, "rb")
+    if pending then pending:close() return end
+    publish(path, data)
   end
 
   return M

@@ -64,7 +64,13 @@ local function unshared(p, item)
     assert(ok and budget >= 0 and s:match(">%s*$"), "Cannot verify MIDI pool")
     return s
   end
-  local id = chunk(item):match("POOLEDEVTS%s+({[%x%-]+})")
+  -- Names and notes can contain a literal "POOLEDEVTS { ... }".
+  -- Only trust a standalone state line and fail closed on ambiguity.
+  local id
+  for candidate in chunk(item):gmatch("\n[ \t]*POOLEDEVTS[ \t]+({[%x%-]+})[ \t]*\r?%f[\n]") do
+    assert(not id, "Ambiguous MIDI pool identifier")
+    id = candidate:lower()
+  end
   assert(id, "Missing MIDI pool identifier")
   for i = 0, count-1 do
     local other = reaper.GetMediaItem(p, i)
@@ -72,7 +78,7 @@ local function unshared(p, item)
       for j = 0, reaper.CountTakes(other)-1 do
         local take = reaper.GetTake(other, j)
         if take and reaper.TakeIsMIDI(take) then
-          assert(not chunk(other):find(id, 1, true), "Cannot edit pooled MIDI")
+          assert(not chunk(other):lower():find(id, 1, true), "Cannot edit pooled MIDI")
           break
         end
       end
@@ -86,14 +92,24 @@ local function earlier(a, b)
   return a.pitch < b.pitch
 end
 
-local function plan_notes(take, count, changes, replaced)
+local function plan_notes(take, count, changes, replaced, deleting)
   local notes = {}
   for i = 0, count-1 do
     if not replaced[i] then table.insert(notes, note(take, i)) end
   end
-  for _, n in ipairs(changes) do table.insert(notes, n) end
+  if not deleting then
+    for _, n in ipairs(changes) do
+      n.selected, n.muted = false, false
+      if n.index then
+        local old = note(take, n.index)
+        n.selected, n.muted = old.selected, old.muted
+      end
+      table.insert(notes, n)
+    end
+  end
   assert(#notes <= 8192, "Result would exceed 8192 notes")
   table.sort(notes, earlier)
+  if deleting then return notes end
   local ends = {}
   for _, n in ipairs(notes) do
     local key = n.channel*128 + n.pitch
@@ -112,6 +128,7 @@ local function verify_notes(take, expected)
   for i, n in ipairs(expected) do
     local got = actual[i]
     assert(got.start_ppq == n.start_ppq and got.end_ppq == n.end_ppq
+           and got.selected == n.selected and got.muted == n.muted
            and got.channel == n.channel and got.pitch == n.pitch and got.velocity == n.velocity,
            "Unexpected MIDI note after sorting")
   end
@@ -153,8 +170,7 @@ local function prepare(c, a, op, width)
     end
     table.insert(changes, n)
   end
-  local expected
-  if op ~= "delete" then expected = plan_notes(take, count, changes, seen) end
+  local expected = plan_notes(take, count, changes, seen, op == "delete")
   if op ~= "insert" then table.sort(changes, function(x,y) return x.index > y.index end) end
   local function write()
     for _, n in ipairs(changes) do
@@ -178,7 +194,7 @@ local function prepare(c, a, op, width)
     local _, after = inspect(item)
     local delta = op == "insert" and #changes or op == "delete" and -#changes or 0
     assert(after == count+delta, "Unexpected MIDI note count")
-    if expected then verify_notes(take, expected) end
+    verify_notes(take, expected)
     return {take_guid=take_id(take), note_count=after, changed=#changes}
   end
 end

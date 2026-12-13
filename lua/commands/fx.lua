@@ -98,6 +98,7 @@ function edit.add_fx(c, a)
     end
   end
   assert(found, "Use an exact name from installed_fx")
+  assert(not reaper.EnumInstalledFX(catalog_limit), "Cannot verify unique name in truncated catalog")
   return "Add FX", function()
     local fx = reaper.TrackFX_AddByName(tr, wanted, false, -1)
     assert(fx == count and reaper.TrackFX_GetCount(tr) == count+1, "FX insert failed")

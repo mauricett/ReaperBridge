@@ -56,3 +56,28 @@ class ClientTests(unittest.TestCase):
         for command, timeout in [("exec", 1), ("stop", 0), ("status", float("nan"))]:
             with self.assertRaises(ValueError):
                 request(command, timeout=timeout, runtime=self.root)
+
+    def test_malformed_envelopes(self):
+        for fields in ('"error":null', '"error":"Oops","result":{}', '"result":[]',
+                       '"result":{},"result":{}', '"result":{"x":NaN}', '"result":{"x":1e999}'):
+            with self.subTest(fields=fields), self.assertRaises(BridgeError):
+                _decode('{"id":"r","session":"s",' + fields + '}', "s", "r")
+        self.active.write_bytes(b"\xff")
+        with self.assertRaisesRegex(BridgeError, "Invalid bridge session"):
+            request(runtime=self.root)
+
+    def test_session_change_before_submission(self):
+        from unittest.mock import patch
+        self.active.write_text(self.session)
+        with patch("reaper_bridge.client._session", side_effect=[self.session, "b"*32]):
+            with self.assertRaisesRegex(BridgeError, "before submission"):
+                request(runtime=self.root)
+        self.assertEqual(list(self.root.iterdir()), [self.active])
+
+    def test_oversize_never_queued(self):
+        self.active.write_text(self.session)
+        for limit, command, args, rev in [(256, "seek", ("0."+"1"*220,), None),
+                                           (32768, "lyrics", ("b"*32, 0, 1, "x"*16384), 1)]:
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, str(limit)):
+                request(command, *args, project_id="c"*32, revision=rev, runtime=self.root)
+            self.assertEqual(list(self.root.iterdir()), [self.active])

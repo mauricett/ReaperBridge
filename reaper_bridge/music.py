@@ -44,7 +44,8 @@ class Project:
         if command not in READ_ARGS and command != "timeline":
             raise ValueError("Expected a project inspection command")
         result = request(command, *args, project_id=self.project_id)
-        if result["revision"] != self.revision or result["project_id"] != self.project_id:
+        if (type(result.get("revision")) is not int or result["revision"] != self.revision
+                or result.get("project_id") != self.project_id):
             raise BridgeError("Project changed. Inspect the new snapshot.")
         return result
 
@@ -56,12 +57,16 @@ class Project:
         offset, rows = 0, []
         while True:
             result = self.read(command, *args, offset)
-            rows.extend(result[keys[command]])
+            page = result.get(keys[command])
+            if not isinstance(page, list):
+                raise BridgeError("Invalid page")
+            rows.extend(page)
             if result.get("truncated"):
                 raise BridgeError("Plugin catalog exceeds bridge limit")
             if "next_offset" not in result:
                 return rows
-            if result["next_offset"] <= offset:
+            if (type(result["next_offset"]) is not int or not page
+                    or result["next_offset"] != len(rows)):
                 raise BridgeError("Invalid page offset")
             offset = result["next_offset"]
 
@@ -70,6 +75,8 @@ class Project:
             raise ValueError("Expected an edit command")
         result = request(command, *args, project_id=self.project_id,
                          revision=self.revision, timeout=timeout)
+        if type(result.get("revision")) is not int or result["revision"] < 0:
+            raise BridgeError("Invalid edit revision. Inspect the project.")
         self.revision = result["revision"]
         return result
 

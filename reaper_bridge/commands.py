@@ -1,7 +1,7 @@
 """Build the small, positional command language. Lua validates independently."""
 import re
 
-from .edits import EDIT_ARGS, READ_ARGS, encode_edit, encode_read
+from .edits import EDIT_ARGS, READ_ARGS, _position, encode_edit, encode_read
 
 TRANSPORT = ("play", "pause", "halt", "seek", "selection", "loop", "repeat")
 COMMANDS = ("status", "timeline", *READ_ARGS, *TRANSPORT, *EDIT_ARGS, "stop")
@@ -35,7 +35,5 @@ def encode_command(command, args, project_id, revision=None):
         count = {"seek": 1, "selection": 2, "loop": 2}.get(command, 0)
         if len(args) != count:
             raise ValueError(f"{command} expects {count} positions")
-        for value in args:
-            if not re.fullmatch(r"(?:[1-9][0-9]*:)?[0-9]+(?:\.[0-9]+)?", str(value)):
-                raise ValueError("Expected nonnegative seconds or BAR:BEAT")
-    return "v2", " ".join([*fields, *map(str, args)])
+        args = tuple(_position(value) for value in args)
+    return "v2", " ".join([*fields, *args])

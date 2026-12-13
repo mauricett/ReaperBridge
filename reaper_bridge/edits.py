@@ -19,19 +19,31 @@ def _name(value):
 
 
 def _guid(value):
-    return UUID(str(value)).hex
+    text = str(value)
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1]
+    guid = UUID(text)
+    if text.lower() not in (guid.hex, str(guid)):
+        raise ValueError("Invalid GUID")
+    return guid.hex
 
 
 def _position(value):
-    text = str(value)
+    text = format(Decimal(str(value)), "f") if isinstance(value, float) else str(value)
     if not re.fullmatch(r"(?:[1-9][0-9]*:)?[0-9]+(?:\.[0-9]+)?", text):
         raise ValueError("Expected seconds or BAR:BEAT")
+    if ":" in text:
+        bar, beat = text.split(":")
+        if int(bar) > 1_000_000 or not 1 <= float(beat) <= 1024:
+            raise ValueError("Invalid bar or beat")
+    elif float(text) > 31536000:
+        raise ValueError("Invalid seconds")
     return text
 
 
 def _path(value):
     path = PureWindowsPath(value)
-    if not path.is_absolute() or not re.fullmatch("[a-zA-Z]:", path.drive):
+    if ":" in str(path)[2:] or not path.is_absolute() or not re.fullmatch("[a-zA-Z]:", path.drive):
         raise ValueError("Use an absolute local Windows path")
     if path.suffix.lower() not in {".wav", ".mp3", ".flac", ".aif", ".aiff", ".ogg"}:
         raise ValueError("Unsupported audio extension")

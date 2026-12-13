@@ -1,6 +1,7 @@
 -- Seconds, or one-based bar:beat with a fractional beat. Resolve at dispatch.
 local function position(p, text)
-  local bar, beat = text:match("^(%d+):(%d+%.?%d*)$")
+  assert(text:sub(-1) ~= ".", "Invalid position")
+  local bar, beat = text:match("^([1-9]%d*):(%d+%.?%d*)$")
   if bar then
     bar, beat = tonumber(bar), tonumber(beat)
     assert(bar >= 1 and bar <= 1000000 and beat >= 1 and beat <= 1024,

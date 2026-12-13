@@ -46,3 +46,15 @@ class EditTests(unittest.TestCase):
         path = r"D:\Music\Grüße 1.mp3"
         _, wire = encode_command("import_audio", (self.guid, 0, path), self.target, 0)
         self.assertEqual(bytes.fromhex(wire.split()[-1][1:]).decode(), path)
+
+    def test_strict_ids_paths_and_positions(self):
+        for value in ("-"+"a"*32, "{{"+"a"*32+"}}", "a"*32+"}", "a"*8+"--"+"b"*24):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                encode_command("move", (value, 1), self.target, 2)
+        with self.assertRaises(ValueError):
+            encode_command("import_audio", (self.guid, 0, r"D:\file:stream.wav"), self.target, 2)
+        for value in ("1:0", "1000001:1", "1:1025", "1.", "31536001"):
+            for command, args, rev in (("move", (self.guid, value), 2), ("seek", (value,), None)):
+                with self.subTest(command=command, value=value), self.assertRaises(ValueError):
+                    encode_command(command, args, self.target, rev)
+        self.assertTrue(encode_command("seek", (1e-6,), self.target)[1].endswith(" 0.000001"))

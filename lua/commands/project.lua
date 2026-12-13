@@ -19,21 +19,24 @@ local function range(p, loop)
   return {start_seconds=a, end_seconds=b}
 end
 
+-- Decode the low three transport bits in both REAPER Lua and LuaJIT.
+function M.playback(p)
+  local flags = reaper.GetPlayStateEx(p)
+  return {playing=flags % 2 == 1, paused=flags % 4 >= 2,
+          recording=flags % 8 >= 4, flags=flags}
+end
+
 function M.state(p)
   local cursor = reaper.GetCursorPositionEx(p)
   local _, _, bpm = reaper.TimeMap_GetTimeSigAtTime(p, cursor)
   local beat, measure = reaper.TimeMap2_timeToBeats(p, cursor)
-  local flags = reaper.GetPlayStateEx(p)
   return {
     tempo_bpm = bpm, edit_cursor_seconds = cursor,
     cursor_bar = measure + 1, cursor_beat = beat + 1,
     play_position_seconds = reaper.GetPlayPositionEx(p),
     time_selection = range(p, false), loop_range = range(p, true),
     repeat_enabled = reaper.GetSetRepeatEx(p, -1) == 1,
-    playback = {
-      playing = flags & 1 ~= 0, paused = flags & 2 ~= 0,
-      recording = flags & 4 ~= 0, flags = flags
-    }
+    playback = M.playback(p)
   }
 end
 
