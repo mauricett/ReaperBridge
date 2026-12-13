@@ -1,0 +1,48 @@
+return function(root, session)
+  local M = {}
+  local inbox = root .. session .. ".req"
+  local active = root .. "active"
+
+  local function publish(path, data)
+    local tmp = path .. "." .. session .. ".tmp"
+    local f = assert(io.open(tmp, "wb"))
+    local written, err = f:write(data)
+    local closed, close_err = f:close()
+    assert(written, err)
+    assert(closed, close_err)
+    assert(os.rename(tmp, path))
+  end
+
+  function M.start()
+    reaper.RecursiveCreateDirectory(root, 0)
+    os.remove(active)
+    publish(active, session)
+  end
+
+  function M.current()
+    local f = io.open(active, "rb")
+    if not f then return false end
+    local value = f:read(64)
+    f:close()
+    return value == session
+  end
+
+  function M.finish()
+    if M.current() then os.remove(active) end
+  end
+
+  function M.receive()
+    local f = io.open(inbox, "rb")
+    if not f then return end
+    local data = f:read(257)
+    f:close()
+    if not os.remove(inbox) then return end
+    if data and #data <= 256 then return data end
+  end
+
+  function M.respond(id, data)
+    publish(root .. session .. "." .. id .. ".json", data)
+  end
+
+  return M
+end

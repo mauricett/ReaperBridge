@@ -1,0 +1,76 @@
+"""Windows client. A single atomic, no-overwrite rename queues a command."""
+import json
+import math
+from pathlib import Path
+import re
+import time
+from uuid import uuid4
+
+RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
+COMMANDS = ("status", "stop")
+
+
+class BridgeError(RuntimeError):
+    pass
+
+
+def _session(root):
+    try:
+        session = (root / "active").read_text(encoding="ascii")
+    except FileNotFoundError:
+        raise BridgeError("Bridge offline. Run lua/bridge.lua in REAPER.") from None
+    if not re.fullmatch("[0-9a-f]{32}", session):
+        raise BridgeError("Invalid bridge session")
+    return session
+
+
+def _decode(data, session, rid):
+    try:
+        reply = json.loads(data)
+    except (ValueError, UnicodeError) as exc:
+        raise BridgeError("Malformed reply") from exc
+    if not isinstance(reply, dict) or reply.get("session") != session or reply.get("id") != rid:
+        raise BridgeError("Reply session or ID mismatch")
+    if "error" in reply:
+        raise BridgeError(str(reply["error"]))
+    if not isinstance(reply.get("result"), dict):
+        raise BridgeError("Missing result")
+    return reply["result"]
+
+
+def request(command="status", *, timeout=4.0, runtime=RUNTIME):
+    if command not in COMMANDS:
+        raise ValueError("Unsupported command")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Timeout must be finite and positive")
+    session = _session(runtime)
+    rid = uuid4().hex
+    inbox = runtime / f"{session}.req"
+    tmp = runtime / f"{session}.{rid}.tmp"
+    reply = tmp.with_suffix(".json")
+    end = time.monotonic() + timeout
+    expires = math.ceil(time.time() + timeout)
+    queued = False
+    try:
+        tmp.write_bytes(f"{rid} v1 {expires} {command}".encode("ascii"))
+        while time.monotonic() < end:
+            if not queued:
+                if _session(runtime) != session:
+                    raise BridgeError("Session changed before submission")
+                try:
+                    tmp.rename(inbox)  # On Windows, fails if another caller owns it.
+                except FileExistsError:
+                    time.sleep(0.02)
+                    continue
+                queued = True
+            try:
+                data = reply.read_bytes()
+            except FileNotFoundError:
+                time.sleep(0.02)
+                continue
+            reply.unlink(missing_ok=True)
+            return _decode(data, session, rid)
+        detail = "outcome unknown, check REAPER" if queued else "mailbox busy, not submitted"
+        raise BridgeError(f"Timeout ({rid}): {detail}")
+    finally:
+        tmp.unlink(missing_ok=True)
