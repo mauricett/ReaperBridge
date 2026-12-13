@@ -1,0 +1,43 @@
+# ReaperBridge working guide
+
+Windows tooling for collaborative music production in a running REAPER session.
+Keep songs, personal paths, media and runtime files out of this public repo.
+
+## Start small
+
+Run `git status -sb` at the repo root. Pick the matching row and read only the
+relevant function and test. Consult individual README sections for usage or
+protocol details. Skip full source dumps and history unless needed.
+
+| Task | Entry points | Tests |
+| --- | --- | --- |
+| Python API and CLI | reaper_bridge/{client,commands,__main__}.py | tests/test_{client,commands}.py |
+| Dispatch and files | lua/{bridge,protocol,transport}.lua | tests/live.py |
+| Inspect or play | lua/commands/{project,timeline,playback}.lua, lua/position.lua | tests/transport_live.py |
+| Edit or undo | reaper_bridge/edits.py, lua/commands/{edits,tracks,items}.lua | tests/test_edits.py, tests/edits_live.py |
+
+## Live sessions
+
+- Start with `python -m reaper_bridge status`. One instance, multiple tabs.
+  Filter timeline results in Python to relevant fields. Paths and lyrics can be private.
+- Check project ID before transport and edits. Edits require stopped playback,
+  current revision and applicable target GUIDs. Validate batches before opening
+  named undo blocks. Preserve source media. After a mismatch or timeout, inspect
+  before acting again. A submitted edit may already have run.
+- Lua stays loaded across tabs. After Lua changes, coordinate with the user to
+  stop the bridge and rerun the existing action once. CLI `stop` exits the
+  bridge. `halt` stops playback. Python-only changes need no Lua restart.
+- Run `python -m unittest -v` offline. For live tests use a fresh, stopped
+  `tests/BridgeCheck.RPP` tab. Run `python -m tests.live -v`, substituting
+  `tests.transport_live` or `tests.edits_live` for playback or edit coverage.
+  Verify restoration and close the fixture without saving.
+
+## Design and direction
+
+Python handles orchestration and analysis. Embedded Lua polls files via
+`defer`. Keep callbacks short, allowlist commands and validate again in Lua.
+
+Inspection, playback, tracks, timed lyrics, import, move, trim, split and guarded
+undo work. Extend as sessions need it. Candidates include duplication, crossfades,
+excerpt rendering for listening, gain, FX, routing and automation. Keep this
+guide short and update it when entry points or constraints change.
