@@ -1,23 +1,33 @@
 # Mika REAPER Bridge
 
-Local timeline inspection, playback and editing on Windows. One running REAPER instance per checkout.
-Uses REAPER's embedded Lua and standard-library Python. No server, extensions or startup hooks.
+Inspect, play and edit REAPER projects on Windows using REAPER's built-in Lua and
+Python's standard library. Use each ReaperBridge folder with one running REAPER instance at a time.
 
-## Start and inspect
+## First-time setup
 
-1. In REAPER, open **Actions > Show action list** (shortcut **?**), section **Main**.
-2. Once per checkout, choose **New action > Load ReaScript** and select
-   `lua\bridge.lua` from this checkout. If prompted to run, run it once.
-3. On subsequent starts, find **Script: bridge.lua** in Actions and run it once.
-   Restart the script after editing Lua modules.
+1. In REAPER, open **Actions** and click **New action**.
+2. Choose **Load ReaScript**. In the ReaperBridge folder, open the `lua` folder
+   and select `bridge.lua`.
+3. If the script hasn't started automatically, select **Script: bridge.lua**
+   in **Actions** and click **Run** once.
 
-From PowerShell in this repository:
+## Check the connection
+
+Open PowerShell in the ReaperBridge folder (the one containing this README) and run
 
 ```powershell
 python -m reaper_bridge status
-python -c "from reaper_bridge import request; print(request()['edit_cursor_seconds'])"
-python -m reaper_bridge stop
 ```
+
+You should see the REAPER version, active project, tracks and cursor position.
+
+## Stop and restart
+
+To stop the bridge, run `python -m reaper_bridge stop` in PowerShell.
+
+To start it again, open **Actions** in REAPER, search for `bridge.lua`, select
+**Script: bridge.lua** and click **Run**. You only need to load the script once.
+Restart the bridge after changing any Lua files.
 
 `stop` exits the script only. Closing REAPER also stops it. A crash may leave an old
 session file. Running the action again publishes a fresh session. With the script
