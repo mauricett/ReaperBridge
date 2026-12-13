@@ -1,10 +1,26 @@
--- @description Mika REAPER Bridge (read only)
+-- @description Mika REAPER Bridge (timeline and playback)
 local here = debug.getinfo(1, "S").source:sub(2):match("^(.*[/\\])")
 local protocol = dofile(here .. "protocol.lua")
+local project = dofile(here .. "commands/project.lua")
+local timeline = dofile(here .. "commands/timeline.lua")
+local playback = dofile(here .. "commands/playback.lua")
 local commands = {
-  status = dofile(here .. "commands/project.lua"),
-  stop = function() return {stopped=true} end
+  status = function(args)
+    assert(#args == 0, "Unexpected arguments")
+    return project.status()
+  end,
+  timeline = function(args)
+    assert(#args <= 1, "Expected optional project ID")
+    return timeline(project, args[1])
+  end,
+  stop = function(args)
+    assert(#args == 0, "Unexpected arguments")
+    return {stopped=true}
+  end
 }
+for _, command in ipairs({"play", "pause", "halt", "seek", "selection", "loop", "repeat"}) do
+  commands[command] = function(args) return playback(project, command, args) end
+end
 local session = reaper.genGuid():gsub("[^%x]", ""):lower()
 assert(#session == 32)
 local io_bridge = dofile(here .. "transport.lua")(here .. "../runtime/", session)

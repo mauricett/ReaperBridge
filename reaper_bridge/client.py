@@ -6,8 +6,9 @@ import re
 import time
 from uuid import uuid4
 
+from .commands import encode_command
+
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime"
-COMMANDS = ("status", "stop")
 
 
 class BridgeError(RuntimeError):
@@ -38,9 +39,8 @@ def _decode(data, session, rid):
     return reply["result"]
 
 
-def request(command="status", *, timeout=4.0, runtime=RUNTIME):
-    if command not in COMMANDS:
-        raise ValueError("Unsupported command")
+def request(command="status", *args, project_id=None, timeout=4.0, runtime=RUNTIME):
+    version, body = encode_command(command, args, project_id)
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Timeout must be finite and positive")
     session = _session(runtime)
@@ -52,7 +52,10 @@ def request(command="status", *, timeout=4.0, runtime=RUNTIME):
     expires = math.ceil(time.time() + timeout)
     queued = False
     try:
-        tmp.write_bytes(f"{rid} v1 {expires} {command}".encode("ascii"))
+        payload = f"{rid} {version} {expires} {body}".encode("ascii")
+        if len(payload) > 256:
+            raise ValueError("Request exceeds 256 bytes")
+        tmp.write_bytes(payload)
         while time.monotonic() < end:
             if not queued:
                 if _session(runtime) != session:

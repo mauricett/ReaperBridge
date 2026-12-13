@@ -1,0 +1,31 @@
+<REAPER_PROJECT 0.1 "7.86/win64" 0
+  TEMPO 120 4 4
+  MARKER 1 1 "Count-in" 0 0 1
+  MARKER 2 2 "Loop test" 1 0 1
+  MARKER 2 6 "" 1 0 1
+  <TRACK
+    NAME "Grüße"
+    <ITEM
+      POSITION 1
+      LENGTH 3
+      FADEIN 1 0.125 0 1 0 0 0
+      FADEOUT 1 0.25 0 1 0 0 0
+      NAME "Silent MIDI"
+      <SOURCE MIDI
+        HASDATA 1 960 QN
+        E 5760 b0 7b 00
+      >
+    >
+  >
+  <TRACK
+    NAME "Lyrics"
+    <ITEM
+      POSITION 2
+      LENGTH 1
+      <NOTES
+        |Left foot.
+        |Right foot.
+      >
+    >
+  >
+>
