@@ -4,7 +4,7 @@ Control a running REAPER session on Windows from Python or PowerShell. You can
 inspect the timeline, control playback, arrange audio, write MIDI, adjust plugins
 and automate their parameters, or set track levels and sends.
 
-The bridge uses REAPER's built-in Lua and Python's standard library. It works
+The bridge uses REAPER's built-in Lua and the Python 3.10+ standard library. It works
 with one running REAPER instance at a time. Multiple project tabs are supported.
 
 ## First-time setup
@@ -82,7 +82,8 @@ python -m reaper_bridge loop clear --project $target
 | `stop` | Shut down the bridge. Playback can continue. |
 
 Use decimal seconds from zero (e.g. `42.5`) or one-based `BAR:BEAT` (e.g. `3:2.5`).
-Bar 1 is the first internal measure, regardless of display offsets. Lua resolves both
+Bar 1 is the first internal measure, regardless of display offsets. Use up to
+31,536,000 seconds or bar 1,000,000. The beat must be inside the measure. Lua resolves both
 ends against the current tempo map before setting a range. Timeline snapshots are
 limited to 2,000 combined tracks, items, takes, markers and regions to limit work on
 the UI thread. Source paths and notes can contain private information.
@@ -139,9 +140,20 @@ request("undo", batch["edit_id"], project_id=target, revision=batch["revision"])
 ```
 
 Each edit creates a named undo block. The example undoes both lines together
-and leaves the new track. Undo requires REAPER undo history. If a setter fails,
-Lua attempts rollback only if its own label is on top. Check the timeline on error
-or timeout. An undo block does not guarantee atomicity.
+and leaves the new track. Keep REAPER undo history enabled. A successful edit
+reports `undo_available` when REAPER exposed a new matching undo point. Undo
+checks the full request ID in the label, the project token and the revision at
+the head of an uninterrupted chain of bridge edits. An intervening manual change
+can invalidate that chain even if the same undo label is still visible. A new
+snapshot alone cannot restore it.
+
+If a setter fails, Lua attempts one rollback only when the matching label is
+new and on top. An “undone” error means REAPER accepted that undo. It does
+not prove every plugin or external effect was restored. There is no atomicity
+guarantee. Inspect affected tracks, clips or controls after errors and
+timeouts. Work on a versioned copy of valuable projects, keep a separate
+backup and avoid simultaneous edits. REAPER's change counter cannot detect
+every change inside a plugin or an unobserved switch away and back.
 
 ## MIDI, instruments and mixing
 
@@ -248,13 +260,18 @@ velocity 1-127, channel 1-16. Python `Note` also accepts scientific pitch names
 or `project.delete_notes(clip, [0])` after inspecting the current indices.
 Note edits require one unlocked, non-looped, unpooled in-project MIDI take
 with at most 8,192 notes before and after the edit. The bridge checks MIDI pools
-and refuses edits if it cannot verify isolation. Insertions and replacements
-must fit the clip and avoid same-channel, same-pitch overlaps.
+by reading item state (up to 2,000 project items and 8 MiB of scanned chunks).
+It refuses edits if it cannot verify isolation. Insertions and replacements
+must fit the clip, span at least one tick after rounding and avoid same-channel,
+same-pitch overlaps. The bridge checks the resulting note list, including
+selection and mute, after sorting. It does not compare the entire MIDI stream.
 
 FX commands address online, top-level instances in ordinary track chains.
 Use `project.set_fx_params(track, fx, {index: value})` with indices from the
 current parameter list. A normalized value of 0.5 can mean different things
-across plugins. Check the returned display value. Existing automation may
+across plugins. Check the returned display value. Adding FX
+requires the full catalog to fit the limit so duplicate names can be ruled out.
+A plugin may quantize the requested value. Existing automation may
 override manual settings. Send edits require an unambiguous destination.
 New sends leave the original main output enabled. The bridge checks sends
 and parent routes for feedback before adding a send or changing its gain.
@@ -276,7 +293,8 @@ are UTF-8 encoded as hex with an x prefix. No arbitrary code dispatch.
   into `<session>.req` via a same-directory rename. Windows refuses to overwrite a
   pending request. Other callers wait up to the timeout. No FIFO guarantee.
 - Lua removes the request before dispatch, checks expiry and remembers executed IDs
-  until shutdown. The v1/v2 limit is 256 bytes. Missing usable IDs and requests
+  until shutdown. An unread original reply takes precedence over a
+  duplicate. The v1/v2 limit is 256 bytes. Missing usable IDs and requests
   over 32 KiB (the v3 limit) are dropped.
   It publishes UTF-8 JSON in `<session>.<uuidhex>.json` by rename. Python checks
   both identifiers and reads either `result` or `error`, then removes the reply.
@@ -287,20 +305,58 @@ are UTF-8 encoded as hex with an x prefix. No arbitrary code dispatch.
   The next session ignores all old requests. Runtime files are trusted local IPC,
   so keep this directory private and outside cloud sync.
 
-## Tests and extension points
+## Tests
+
+Run from the repository root on Windows. The [coverage matrix](tests/COVERAGE.md)
+maps commands to assertions and lists simulated cases and gaps. No live test
+runs during default discovery.
+
+### Offline
 
 ```powershell
 python -m unittest -v
-nvim --headless -u NONE -i NONE -n -l tests/music_offline.lua  # optional Lua simulation
-python -m tests.live -v   # requires a running bridge and no other clients
 ```
 
-For the opt-in transport test, open `tests/BridgeCheck.RPP` in a new tab,
-keep it active and stopped, and run `python -m tests.transport_live -v`.
-This exercises actual playback, selection and looping in the silent fixture.
-Run `python -m tests.edits_live -v` on the same clean, stopped fixture for
-track, lyric, silent WAV, MIDI, mixer, FX, duplicate delivery, refusal and undo
-tests. The FX test uses stock VSTi ReaSynth and skips if unavailable. Leave the tab
-alone during the tests. Both suites check the fixture path. The edit suite compares
-the restored timeline with its initial snapshot. Test WAVs remain in ignored
-`runtime/` so REAPER can redo. Close the fixture without saving before cleanup.
+Includes CLI subprocesses with isolated mailboxes. If Neovim with Lua script
+support (`-l`) is on PATH, discovery also runs two Lua simulations in temporary
+copies. Otherwise unittest reports two skips. Run just those simulations with
+`python -m unittest -v tests.test_lua`. No standalone Lua installation is needed.
+
+### Live REAPER
+
+Use a fresh, stopped `tests/BridgeCheck.RPP` in a new tab, with the current
+bridge running, undo enabled and no other clients. Keep the fixture active and
+leave REAPER alone until the run ends. Only use a setup where silent playback
+is safe. Tested on REAPER 7.86 for Windows.
+
+```powershell
+python -m unittest -fv tests.live tests.transport_live tests.edits_live
+```
+
+Run individual modules with `python -m tests.edits_live -v` or substitute
+`tests.live` (protocol and concurrency) or `tests.transport_live` (silent
+playback and timeline). The combined command stops on the first failure.
+Playback and edit tests check the fixture path, stopped state and expected
+silent contents. They compare timeline and transport after cleanup. The edit
+suite walks back confirmed undo IDs. Optional FX cases require stock VSTi
+ReaSynth and VST ReaEQ with the stock Basic 11 band preset. Missing stock
+content can cause skips. No third-party plugin is required.
+
+For an additional host check, set `REAPER_EXE` to the full executable path
+of the running installation in your PowerShell session, then run
+
+```powershell
+python -m tests.host_live -v
+```
+
+This invokes a one-shot ReaScript in that instance. It requires a short-lived
+test request, the fixture path and a matching revision. It creates a temporary
+tempo and meter change, checks selected and muted notes alongside a CC event,
+and injects a failure after writing track gain to check real rollback. Its
+test operations are local to the script. It skips if `REAPER_EXE` is unset.
+
+The suites leave the bridge running. Undo can leave the tab marked modified
+and populate redo history. Silent WAV and AIFF files stay in ignored `runtime/`
+for redo. Close the fixture **without saving** before removing them. If a
+cleanup check fails or an edit times out, inspect first and reopen a fresh
+fixture before rerunning. Never compensate with a blind undo.

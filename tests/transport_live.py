@@ -1,22 +1,33 @@
 """Opt-in playback tests. Refuse all projects except the included silent fixture."""
-from pathlib import Path
 import time
 import unittest
-
-from reaper_bridge import request, BridgeError
-from tests.live import exchange
 from uuid import uuid4
 
-FIXTURE = Path(__file__).with_name("BridgeCheck.RPP").resolve()
+from reaper_bridge import request, BridgeError
+from tests.live import check_transport, exchange, fixture
 
 
 class Playback(unittest.TestCase):
     def setUp(self):
-        self.before = request()
-        self.assertEqual(Path(self.before["project_path"]).resolve(), FIXTURE)
-        self.assertEqual(self.before["playback"]["flags"], 0)
-        self.assertEqual(self.before["track_count"], 2)
+        self.before, self.timeline = fixture(self)
         self.target = self.before["project_id"]
+
+    def wait_for(self, predicate):
+        deadline = time.monotonic() + 4
+        while True:
+            status = request()
+            self.assertEqual(status["project_id"], self.target)
+            if predicate(status):
+                return status
+            if time.monotonic() >= deadline:
+                self.fail(f"Transport did not settle: flags={status['playback']['flags']}, "
+                          f"position={status['play_position_seconds']}")
+
+    def refuse_edit(self):
+        with self.assertRaisesRegex(BridgeError, "Stop playback"):
+            # Unknown GUID even if the guard regresses.
+            request("rename_track", "0"*32, "Invalid", project_id=self.target,
+                    revision=request()["revision"])
 
     def send(self, command, *args):
         return request(command, *args, project_id=self.target)
@@ -34,7 +45,12 @@ class Playback(unittest.TestCase):
         self.assertEqual(item["takes"][0]["name"], "Silent MIDI")
         self.assertIn("Left foot.", lyrics["items"][0]["notes"])
         self.assertEqual(timeline["markers"][0]["name"], "Count-in")
-        self.assertEqual(timeline["regions"][0]["end_seconds"], 6)
+        self.assertEqual(timeline["markers"][0]["start_seconds"], 1)
+        region, = timeline["regions"]
+        self.assertEqual((region["name"], region["start_seconds"], region["end_seconds"]),
+                         ("Loop test", 2, 6))
+        self.assertTrue(item["takes"][0]["is_midi"])
+        self.assertEqual(item["takes"][0]["source_path"], "")
 
     def test_guardrails(self):
         with self.assertRaisesRegex(BridgeError, "Project changed"):
@@ -56,6 +72,9 @@ class Playback(unittest.TestCase):
             a, b = span["start_seconds"], span["end_seconds"]
             self.send(command, *((a, b) if a < b else ("clear",)))
         self.send("seek", self.before["edit_cursor_seconds"])
+        check_transport(self, self.before)
+        after = self.send("timeline")
+        self.assertEqual(dict(after, revision=self.timeline["revision"]), self.timeline)
 
     def test_transport(self):
         self.addCleanup(self.restore)
@@ -69,16 +88,23 @@ class Playback(unittest.TestCase):
         self.assertTrue(self.send("repeat", "on")["repeat_enabled"])
         self.send("seek", 3.8)
         self.send("play")
-        time.sleep(0.65)
-        status = request()
-        self.assertTrue(status["playback"]["playing"])
-        self.assertTrue(2 <= status["play_position_seconds"] < 3.8, status)
+
+        def playing(s):
+            return s["playback"]["playing"] and not s["playback"]["paused"]
+
+        self.wait_for(lambda s: playing(s) and 2 <= s["play_position_seconds"] < 3.8)
+        self.refuse_edit()
         self.send("pause")
-        self.assertTrue(request()["playback"]["paused"])
+        self.wait_for(lambda s: s["playback"]["paused"])
+        self.refuse_edit()
         self.send("play")
-        self.assertTrue(request()["playback"]["playing"])
+        self.wait_for(playing)
+        self.send("repeat", "off")
+        self.send("seek", 0.25)
+        self.wait_for(lambda s: playing(s) and s["edit_cursor_seconds"] == 0.25
+                      and 0.25 <= s["play_position_seconds"] < 2)
         self.send("halt")
-        self.assertEqual(request()["playback"]["flags"], 0)
+        self.wait_for(lambda s: s["playback"]["flags"] == 0)
         self.assertFalse(self.send("repeat", "off")["repeat_enabled"])
         self.assertEqual(self.send("loop", "clear")["loop_range"]["end_seconds"], 0)
 
