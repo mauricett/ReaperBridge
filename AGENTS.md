@@ -15,6 +15,7 @@ protocol details. Skip full source dumps and history unless needed.
 | Dispatch and files | lua/{bridge,protocol,transport}.lua | tests/live.py |
 | Inspect or play | lua/commands/{project,timeline,playback}.lua, lua/position.lua | tests/transport_live.py |
 | Edit or undo | reaper_bridge/edits.py, lua/commands/{edits,tracks,items}.lua | tests/test_edits.py, tests/edits_live.py |
+| MIDI, FX, automation or mix | reaper_bridge/{music,edits}.py, lua/commands/{midi,fx,mixer}.lua | tests/test_music.py, tests/music_offline.lua, tests/edits_live.py |
 
 ## Live sessions
 
@@ -37,7 +38,7 @@ protocol details. Skip full source dumps and history unless needed.
 Python handles orchestration and analysis. Embedded Lua polls files via
 `defer`. Keep callbacks short, allowlist commands and validate again in Lua.
 
-Inspection, playback, tracks, timed lyrics, import, move, trim, split and guarded
-undo work. Extend as sessions need it. Candidates include duplication, crossfades,
-excerpt rendering for listening, gain, FX, routing and automation. Keep this
-guide short and update it when entry points or constraints change.
+Music commands use snapshot indices for notes/parameters and GUIDs for objects.
+Refresh indices after edits. Lua simulations supplement live checks (see README).
+The live edit suite uses stock ReaSynth for FX and envelope tests. Candidates
+include excerpt rendering, duplication and crossfades. Keep this guide short.

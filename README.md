@@ -1,7 +1,11 @@
 # Mika REAPER Bridge
 
-Inspect, play and edit REAPER projects on Windows using REAPER's built-in Lua and
-Python's standard library. The bridge works with one running REAPER instance at a time. Multiple project tabs are supported.
+Control a running REAPER session on Windows from Python or PowerShell. You can
+inspect the timeline, control playback, arrange audio, write MIDI, adjust plugins
+and automate their parameters, or set track levels and sends.
+
+The bridge uses REAPER's built-in Lua and Python's standard library. It works
+with one running REAPER instance at a time. Multiple project tabs are supported.
 
 ## First-time setup
 
@@ -139,6 +143,122 @@ and leaves the new track. Undo requires REAPER undo history. If a setter fails,
 Lua attempts rollback only if its own label is on top. Check the timeline on error
 or timeout. An undo block does not guarantee atomicity.
 
+## MIDI, instruments and mixing
+
+If you updated the Lua files, [restart the bridge](#stop-and-restart) and check
+`status` again before using the new commands.
+
+### Try a one-bar bassline
+
+Open `tests/BridgeCheck.RPP` in a new tab and leave playback stopped. Run this
+Python example from the repository root. It adds a track with REAPER's stock
+ReaSynth instrument and four notes, then reads the notes back. It leaves the
+edits in place without playing or saving. Close the test tab without saving
+when you're done.
+
+```python
+from pathlib import Path
+from reaper_bridge import request
+from reaper_bridge.music import Note, Project
+
+state = request()
+if Path(state["project_path"]) != Path("tests/BridgeCheck.RPP").resolve():
+    raise RuntimeError("Open the disposable test tab first")
+project = Project(state)
+matches = [fx["name"] for fx in project.rows("installed_fx")
+           if fx["name"].startswith("VSTi: ReaSynth (Cockos)")]
+if len(matches) != 1:
+    raise RuntimeError("Expected one stock ReaSynth entry in REAPER's FX browser")
+track = project.edit("add_track", "Bass")["track_guid"]
+project.edit("set_mix", track, 0.2, 0.5)
+fx = project.edit("add_fx", track, matches[0], timeout=15)["fx_guid"]
+params = project.rows("fx_params", track, fx)
+print([(p["index"], p["name"], p.get("display")) for p in params])
+clip = project.edit("create_midi", track, "1:1", "2:1")
+project.insert_notes(clip, [
+    Note("1:1", "1:1.5", "F#2", 110),
+    Note("1:1.5", "1:2", "F#2", 85),
+    Note("1:2", "1:3", "A2"),
+    Note("1:3", "2:1", "E2"),
+])
+notes = project.rows("midi_notes", clip["item_guid"])
+print([(n["index"], n["pitch"], n["velocity"]) for n in notes])
+```
+
+`Project` pins the inspected project and revision. Each successful edit advances
+its revision. After a manual edit, inspect the project again and create a new
+`Project` from that snapshot.
+
+### Plugin compatibility
+
+`installed_fx` reads REAPER's catalog without loading plugins. A listed plugin
+can still fail to load or require activation or missing samples. The bridge
+uses the parameters and presets each plugin exposes to REAPER. Controls found
+only in a plugin's own interface still require manual interaction.
+
+Load only trusted plugins. Some take time to start or open a dialog. If a
+request times out, inspect `track_fx` and check REAPER for dialogs before
+trying again. The plugin may already be on the track.
+
+### Reading the project
+
+These commands require `--project` without `--revision`. Python's
+`project.read(command, *args)` checks the revision. For paged commands,
+`project.rows(command, *args)` collects all pages without an offset argument.
+All indices and offsets below start at zero. Use GUIDs to address objects.
+
+| Command | Result |
+| --- | --- |
+| `installed_fx [OFFSET]` | Up to 128 `plugins` with exact names and identifiers. Catalog limit 16,384. |
+| `track_fx TRACK` | Ordered `effects` with FX GUIDs, enabled/offline flags, parameter counts and preset names where available. |
+| `fx_params TRACK FX [OFFSET]` | Up to 128 `params` with indices, names, identifiers, normalized values and display strings where available. |
+| `fx_points TRACK FX PARAM` | Base envelope points (up to 2,048) and automation item count. |
+| `midi_notes ITEM [OFFSET]` | Up to 256 source `notes` from the active take with tick positions, seconds, channels, velocities, selection and mute states. Loops are not expanded. |
+| `track_mix TRACK` | Linear gain, normalized pan, mute and main send state, and outgoing track sends. |
+
+Use the returned `next_offset` when present. Refresh note indices after each
+edit since sorting can change them. The timeline marks MIDI takes with `is_midi`.
+
+### Editing music
+
+All commands below use the stopped-project edit rules above. TRACK, ITEM, TAKE,
+FX and DEST are GUIDs. Positions are absolute seconds or one-based BAR:BEAT.
+
+| Command | Effect |
+| --- | --- |
+| `create_midi TRACK START END` | Make a non-looping clip and return `item_guid` and `take_guid`. |
+| `insert_notes ITEM TAKE NOTE ...` | Insert 1-256 notes in one undo block. |
+| `set_notes ITEM TAKE INDEX NOTE ...` | Update 1-256 distinct notes, preserving selection and mute. |
+| `delete_notes ITEM TAKE INDEX ...` | Delete 1-256 distinct notes by snapshot index. |
+| `add_fx TRACK NAME` | Append one plugin by unique, exact catalog name and return `fx_guid`. |
+| `move_fx TRACK FX INDEX` | Move an instance within the chain. |
+| `enable_fx TRACK FX on/off` | Enable or bypass an instance. |
+| `remove_fx TRACK FX` | Delete an instance. |
+| `fx_preset TRACK FX NAME` | Load a preset exposed to REAPER. |
+| `set_fx_params TRACK FX INDEX VALUE ...` | Set up to 128 distinct normalized values (0-1). Returns actual parameter readings. |
+| `add_fx_curve TRACK FX PARAM TIME VALUE ...` | Create a linear envelope with 1-256 strictly increasing points. Refuses existing envelopes. |
+| `set_mix TRACK GAIN PAN` | Set linear gain from 0 to 1 (unity) and pan from 0 (left) to 1 (right), centered at 0.5. |
+| `add_send TRACK DEST GAIN` | Create a post-fader stereo audio send on channels 1/2 with MIDI disabled. |
+| `send_gain TRACK DEST GAIN` | Set an existing send's linear gain (0-1). |
+| `remove_send TRACK DEST` | Remove the unique send to the destination. |
+
+Each NOTE expands to `START END PITCH VELOCITY CHANNEL`. Pitch is 0-127,
+velocity 1-127, channel 1-16. Python `Note` also accepts scientific pitch names
+(C4 = 60). Use `project.set_notes(clip, {0: Note("1:1", "1:2", "G2")})`
+or `project.delete_notes(clip, [0])` after inspecting the current indices.
+Note edits require one unlocked, non-looped, unpooled in-project MIDI take
+with at most 8,192 notes before and after the edit. The bridge checks MIDI pools
+and refuses edits if it cannot verify isolation. Insertions and replacements
+must fit the clip and avoid same-channel, same-pitch overlaps.
+
+FX commands address online, top-level instances in ordinary track chains.
+Use `project.set_fx_params(track, fx, {index: value})` with indices from the
+current parameter list. A normalized value of 0.5 can mean different things
+across plugins. Check the returned display value. Existing automation may
+override manual settings. Send edits require an unambiguous destination.
+New sends leave the original main output enabled. The bridge checks sends
+and parent routes for feedback before adding a send or changing its gain.
+
 ## Protocol
 
 Version 1 retains status and stop. Version 2 uses the same envelope with `v2`
@@ -171,6 +291,7 @@ are UTF-8 encoded as hex with an x prefix. No arbitrary code dispatch.
 
 ```powershell
 python -m unittest -v
+nvim --headless -u NONE -i NONE -n -l tests/music_offline.lua  # optional Lua simulation
 python -m tests.live -v   # requires a running bridge and no other clients
 ```
 
@@ -178,7 +299,8 @@ For the opt-in transport test, open `tests/BridgeCheck.RPP` in a new tab,
 keep it active and stopped, and run `python -m tests.transport_live -v`.
 This exercises actual playback, selection and looping in the silent fixture.
 Run `python -m tests.edits_live -v` on the same clean, stopped fixture for
-track, lyric, silent WAV, duplicate delivery, refusal and undo tests. Leave the tab
+track, lyric, silent WAV, MIDI, mixer, FX, duplicate delivery, refusal and undo
+tests. The FX test uses stock VSTi ReaSynth and skips if unavailable. Leave the tab
 alone during the tests. Both suites check the fixture path. The edit suite compares
 the restored timeline with its initial snapshot. Test WAVs remain in ignored
 `runtime/` so REAPER can redo. Close the fixture without saving before cleanup.

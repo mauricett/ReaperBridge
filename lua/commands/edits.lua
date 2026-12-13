@@ -22,7 +22,19 @@ local function find(p, guid, count, get, identify)
   return assert(found, "Target GUID not found")
 end
 
-local function context(p, position)
+local function number(s, low, high)
+  local n = s and #s <= 9 and s:match("^%d+$") and tonumber(s)
+  assert(n and n >= low and n <= high, "Integer outside allowed range")
+  return n
+end
+
+local function normalized(s)
+  assert(s == "0" or s == "1" or s:match("^0%.%d+$") or s:match("^1%.0+$"),
+         "Expected normalized parameter")
+  return tonumber(s)
+end
+
+local function context(p, position, reading)
   local function track(guid)
     return find(p, guid, reaper.CountTracks, reaper.GetTrack, reaper.GetTrackGUID)
   end
@@ -32,16 +44,29 @@ local function context(p, position)
       assert(ok, "Missing item GUID")
       return id
     end)
-    assert(math.floor(reaper.GetMediaItemInfo_Value(obj, "C_LOCK")) & 1 == 0, "Item locked")
+    assert(reading or math.floor(reaper.GetMediaItemInfo_Value(obj, "C_LOCK")) % 2 == 0, "Item locked")
     return obj
   end
-  return {p=p, text=text, track=track, item=item,
+  return {p=p, text=text, track=track, item=item, number=number, normalized=normalized,
           position=function(value) return position(p, value) end}
 end
 
-return function(project, position, tracks, items)
+return function(project, position, tracks, items, ...)
   local history = {}
-  return function(args, id)
+  local reads, writes = {}, {}
+  for _, module in ipairs({...}) do
+    for op, fn in pairs(module.read) do
+      reads[op] = function(args)
+        assert(args[1], "Expected project ID")
+        local p, target = project.active(args[1])
+        local result = fn(context(p, position, true), {table.unpack(args, 2)})
+        result.project_id, result.revision = target, reaper.GetProjectStateChangeCount(p)
+        return result
+      end
+    end
+    for op, fn in pairs(module.edit) do writes[op] = fn end
+  end
+  local function edit(args, id)
     assert(#args >= 4, "Expected project, revision, operation and arguments")
     local p, target = project.active(args[1])
     local revision = reaper.GetProjectStateChangeCount(p)
@@ -58,7 +83,7 @@ return function(project, position, tracks, items)
       return {undone=a[1], revision=reaper.GetProjectStateChangeCount(p)}
     end
 
-    local prepare = assert(tracks[op] or items[op], "Unknown edit")
+    local prepare = assert(tracks[op] or items[op] or writes[op], "Unknown edit")
     local name, apply, cleanup = prepare(context(p, position), a)
     local label = "Mika: " .. name .. " [" .. id:sub(1, 8) .. "]"
     reaper.Undo_BeginBlock2(p)
@@ -76,4 +101,5 @@ return function(project, position, tracks, items)
     result.edit_id, result.revision, result.undo_label = id, reaper.GetProjectStateChangeCount(p), label
     return result
   end
+  return edit, reads
 end

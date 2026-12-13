@@ -1,10 +1,10 @@
 """Build the small, positional command language. Lua validates independently."""
 import re
 
-from .edits import EDIT_ARGS, encode_edit
+from .edits import EDIT_ARGS, READ_ARGS, encode_edit, encode_read
 
 TRANSPORT = ("play", "pause", "halt", "seek", "selection", "loop", "repeat")
-COMMANDS = ("status", "timeline", *TRANSPORT, *EDIT_ARGS, "stop")
+COMMANDS = ("status", "timeline", *READ_ARGS, *TRANSPORT, *EDIT_ARGS, "stop")
 
 
 def encode_command(command, args, project_id, revision=None):
@@ -17,11 +17,13 @@ def encode_command(command, args, project_id, revision=None):
             raise ValueError("No arguments expected")
         return "v1", command
     fields = [command]
-    if command in TRANSPORT or command in EDIT_ARGS or project_id is not None:
+    if command in TRANSPORT or command in EDIT_ARGS or command in READ_ARGS or project_id is not None:
         if not isinstance(project_id, str) or not re.fullmatch("[a-f0-9]{32}", project_id):
             raise ValueError("Pass the project_id returned by status")
         if command in EDIT_ARGS:
             return encode_edit(command, args, project_id, revision)
+        if command in READ_ARGS:
+            return encode_read(command, args, project_id)
         fields.append(project_id)
 
     if command == "repeat":

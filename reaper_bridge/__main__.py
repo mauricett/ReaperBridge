@@ -14,7 +14,7 @@ def main():
                "halt stops playback. stop exits the bridge.")
     parser.add_argument("command", choices=COMMANDS, default="status", nargs="?")
     parser.add_argument("values", nargs="*")
-    parser.add_argument("--project", help="project_id from status, required for transport and edits")
+    parser.add_argument("--project", help="project_id from status, required except status/timeline/stop")
     parser.add_argument("--revision", type=int, help="revision from status or timeline for edits")
     parser.add_argument("--timeout", type=float, default=4.0)
     args = parser.parse_intermixed_args()

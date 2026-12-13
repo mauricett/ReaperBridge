@@ -8,8 +8,12 @@ local playback = assert(loadfile(here .. "commands/playback.lua"))(position)
 local edits = dofile(here .. "commands/edits.lua")
 local items = dofile(here .. "commands/items.lua")
 local tracks = dofile(here .. "commands/tracks.lua")
+local fx = dofile(here .. "commands/fx.lua")
+local midi = dofile(here .. "commands/midi.lua")
+local mixer = dofile(here .. "commands/mixer.lua")
+local edit, reads = edits(project, position, tracks, items, fx, midi, mixer)
 local commands = {
-  edit = edits(project, position, tracks, items),
+  edit = edit,
   status = function(args)
     assert(#args == 0, "Unexpected arguments")
     return project.status()
@@ -23,6 +27,7 @@ local commands = {
     return {stopped=true}
   end
 }
+for command, read in pairs(reads) do commands[command] = read end
 for _, command in ipairs({"play", "pause", "halt", "seek", "selection", "loop", "repeat"}) do
   commands[command] = function(args) return playback(project, command, args) end
 end

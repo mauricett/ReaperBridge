@@ -30,7 +30,14 @@ class Edits(unittest.TestCase):
         return request("timeline", project_id=self.target)
 
     def edit(self, op, *args):
-        result = request(op, *args, project_id=self.target, revision=self.rev)
+        try:
+            result = request(op, *args, project_id=self.target, revision=self.rev)
+        except BridgeError as error:
+            if str(error).endswith(" (undone)"):
+                # The bridge confirmed its own rollback. Inspect the same tab
+                # before cleanup, which still checks the exact top undo label.
+                self.rev = self.snapshot()["revision"]
+            raise
         self.stack.append(result["edit_id"])
         self.rev = result["revision"]
         return result
@@ -95,6 +102,105 @@ class Edits(unittest.TestCase):
         self.assertEqual(right["start_seconds"], 5)
         self.assertEqual(left["duration_seconds"], 1.5)
         self.assertEqual(sha256(path.read_bytes()).digest(), digest)
+
+    def test_midi(self):
+        track = self.edit("add_track", "Test MIDI")["track_guid"]
+        clip = self.edit("create_midi", track, "1:1", "3:1")
+        item, take = clip["item_guid"], clip["take_guid"]
+
+        def notes():
+            return request("midi_notes", item, project_id=self.target)["notes"]
+
+        self.assertEqual(notes(), [])
+        with self.assertRaisesRegex(BridgeError, "GUID"):
+            self.edit("insert_notes", item, uuid4().hex, 0, 1, 60, 90, 1)
+        with self.assertRaisesRegex(BridgeError, "outside"):
+            self.edit("insert_notes", item, take, 0, 1, 60, 90, 1, 1, 5, 64, 90, 1)
+        self.assertEqual(notes(), [])
+        self.edit("insert_notes", item, take, "1:1", "1:2", 60, 80, 1, 1, 2, 64, 90, 16)
+        original = notes()
+        self.assertEqual([(n["pitch"], n["velocity"], n["channel"]) for n in original],
+                         [(60, 80, 1), (64, 90, 16)])
+        self.assertAlmostEqual(original[0]["end_seconds"], 0.5)
+        self.edit("set_notes", item, take, 0, 2, 3, 67, 110, 2)
+        self.assertEqual([n["pitch"] for n in notes()], [64, 67])
+        self.edit("delete_notes", item, take, 0, 1)
+        self.assertEqual(notes(), [])
+        self.undo()
+        self.undo()
+        self.assertEqual(notes(), original)
+
+    def test_fx(self):
+        offset, synth = 0, None
+        while True:
+            page = request("installed_fx", offset, project_id=self.target)
+            for plugin in page["plugins"]:
+                if plugin["name"].startswith("VSTi: ReaSynth (Cockos)"):
+                    synth = plugin["name"]
+                    break
+            if synth or "next_offset" not in page:
+                break
+            offset = page["next_offset"]
+        if not synth:
+            self.skipTest("Stock VSTi ReaSynth unavailable")
+        track = self.edit("add_track", "Test synth")["track_guid"]
+
+        def effects():
+            return request("track_fx", track, project_id=self.target)["effects"]
+
+        self.assertEqual(effects(), [])
+        with self.assertRaisesRegex(BridgeError, "exact name"):
+            self.edit("add_fx", track, uuid4().hex)
+        fx = self.edit("add_fx", track, synth)["fx_guid"]
+        self.assertEqual(effects()[0]["fx_guid"], fx)
+
+        def params():
+            return request("fx_params", track, fx, project_id=self.target)["params"]
+
+        before = params()[0]["value"]
+        with self.assertRaisesRegex(BridgeError, "range"):
+            self.edit("set_fx_params", track, fx, 0, 0.3, 999999, 0)
+        self.assertEqual(params()[0]["value"], before)
+        value = 0.25 if before > 0.5 else 0.75
+        result = self.edit("set_fx_params", track, fx, 0, value)
+        self.assertAlmostEqual(params()[0]["value"], value, places=4)
+        self.assertEqual(result["params"][0]["value"], params()[0]["value"])
+        self.edit("enable_fx", track, fx, "off")
+        self.assertFalse(effects()[0]["enabled"])
+        self.edit("remove_fx", track, fx)
+        self.assertEqual(effects(), [])
+        self.undo()
+        self.assertEqual(effects()[0]["fx_guid"], fx)
+        self.undo()
+        self.assertTrue(effects()[0]["enabled"])
+        self.undo()
+        self.assertAlmostEqual(params()[0]["value"], before)
+        self.assertFalse(request("fx_points", track, fx, 0, project_id=self.target)["exists"])
+        self.edit("add_fx_curve", track, fx, 0, 0, 0.1, 2, 0.9)
+        points = request("fx_points", track, fx, 0, project_id=self.target)["points"]
+        self.assertEqual(len(points), 2)
+        self.assertAlmostEqual(points[-1]["value"], 0.9)
+        with self.assertRaisesRegex(BridgeError, "already"):
+            self.edit("add_fx_curve", track, fx, 0, 1, 0.5)
+        self.undo()
+        second = self.edit("add_fx", track, synth)["fx_guid"]
+        self.edit("move_fx", track, second, 0)
+        self.assertEqual([x["fx_guid"] for x in effects()], [second, fx])
+        self.edit("move_fx", track, second, 1)
+        self.assertEqual([x["fx_guid"] for x in effects()], [fx, second])
+
+    def test_mixer(self):
+        track = self.edit("add_track", "Test source")["track_guid"]
+        bus = self.edit("add_track", "Test bus")["track_guid"]
+        self.edit("set_mix", track, 0.5, 0.25)
+        row = request("track_mix", track, project_id=self.target)
+        self.assertEqual((row["gain"], row["pan"]), (0.5, 0.25))
+        send = self.edit("add_send", track, bus, 0.25)["sends"][0]
+        self.assertEqual((send["destination_guid"], send["midi_flags"]), (bus, 31))
+        with self.assertRaisesRegex(BridgeError, "feedback"):
+            self.edit("add_send", bus, track, 0.3)
+        self.assertEqual(self.edit("send_gain", track, bus, 0.5)["sends"][0]["gain"], 0.5)
+        self.assertEqual(self.edit("remove_send", track, bus)["sends"], [])
 
     def test_duplicate_edit(self):
         rid = uuid4().hex

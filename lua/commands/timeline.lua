@@ -9,6 +9,7 @@ local function take_info(take, active, index)
   local source = reaper.GetMediaItemTake_Source(take)
   return {
     index=index, active=take == active, name=reaper.GetTakeName(take) or "",
+    is_midi=reaper.TakeIsMIDI(take),
     guid=read_string(reaper.GetSetMediaItemTakeInfo_String, take, "GUID"),
     source_path=source and reaper.GetMediaSourceFileName(source) or "",
     offset_seconds=reaper.GetMediaItemTakeInfo_Value(take, "D_STARTOFFS"),
