@@ -19,6 +19,7 @@ local function run()
          "Transport or revision changed")
   assert(reaper.CountTracks(p)==2 and reaper.CountMediaItems(p)==2,"Expected clean fixture")
   local baseline = reaper.Undo_CanUndo2(p)
+  local cursor = reaper.GetCursorPositionEx(p)
   local function selection()
     local ids = {}
     for i=0,reaper.CountSelectedTracks(p)-1 do
@@ -104,6 +105,12 @@ local function run()
     check(62)
   end)
   while #stack>0 do undo() end
+  -- Inserting the slower tempo can move the cursor with the beats. Undo
+  -- restores the tempo map but can leave the cursor at the new seconds.
+  assert(project.active(target)==p and reaper.GetPlayStateEx(p)==0,"Fixture changed")
+  if reaper.GetCursorPositionEx(p)~=cursor then
+    reaper.SetEditCurPos2(p,cursor,false,false)
+  end
   assert(reaper.Undo_CanUndo2(p)==baseline,"Prior undo entry changed")
   assert(selection()==selected and reaper.CountTracks(p)==2 and position(p,"3:1")==4)
   assert(ok,err)

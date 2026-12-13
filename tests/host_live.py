@@ -12,9 +12,16 @@ from tests.live import check_transport, fixture
 
 
 class Host(unittest.TestCase):
+    def check_timeline(self, before):
+        after = request("timeline", project_id=before["project_id"])
+        self.assertEqual(dict(after, revision=before["revision"]), before)
+
     @unittest.skipUnless(os.environ.get("REAPER_EXE"), "Set REAPER_EXE to the running REAPER executable")
     def test_native_undo_and_midi(self):
         state, timeline = fixture(self)
+        # Report each restoration failure independently of the script result.
+        self.addCleanup(self.check_timeline, timeline)
+        self.addCleanup(check_transport, self, state)
         rid = uuid4().hex
         ticket = RUNTIME / "host-test.req"
         result = RUNTIME / (rid + ".host")
@@ -33,9 +40,6 @@ class Host(unittest.TestCase):
         finally:
             ticket.unlink(missing_ok=True)
             result.unlink(missing_ok=True)
-            check_transport(self, state)
-            after = request("timeline", project_id=state["project_id"])
-            self.assertEqual(dict(after, revision=timeline["revision"]), timeline)
 
 
 if __name__ == "__main__":

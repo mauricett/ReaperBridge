@@ -101,12 +101,15 @@ local function start()
   return status()
 end
 -- Native test runner must refuse even a fresh ticket on the wrong tab.
-local token=uid()
-local f=assert(io.open("runtime/host-test.req","wb"))
-f:write(token.."\n9999999999\n1\n")
-f:close()
-dofile("tests/host_live.lua")
-assert(read(token..".host"):find("Wrong test tab") and blocks==0)
+local function run_host()
+  local token=uid()
+  local f=assert(io.open("runtime/host-test.req","wb"))
+  f:write(token.."\n9999999999\n"..revision.."\n")
+  f:close()
+  dofile("tests/host_live.lua")
+  return assert(read(token..".host"))
+end
+assert(run_host():find("Wrong test tab") and blocks==0)
 
 local project = start()
 local function body(args, rev)
@@ -204,3 +207,21 @@ expect('"stopped":true',"v1 9999999999 stop")
 assert(not tick)
 finish()
 assert(not read("active"))
+
+-- A tempo write can move the cursor even when the undo point is restored.
+-- Fail setup immediately afterwards and require the original error to survive.
+path,itemCount,tracks[2],mode="tests/BridgeCheck.RPP",2,{},nil
+local cursor,prior=4,label()
+reaper.CountSelectedTracks=fixed(0)
+reaper.CountSelectedMediaItems=fixed(0)
+reaper.GetCursorPositionEx=function() return cursor end
+reaper.SetTempoTimeSigMarker=function() cursor=6 return true end
+reaper.InsertTrackInProject=function() error("Injected setup failure") end
+reaper.TimeMap2_beatsToTime=function(_,beat,bar) return 2*bar+beat/2 end
+reaper.SetEditCurPos2=function(p,t,scroll,seek)
+  assert(p==tab and not scroll and not seek and label()==prior)
+  cursor=t
+end
+local message=run_host()
+assert(message:find("Injected setup failure") and message:find("(undone)",1,true),message)
+assert(cursor==4 and label()==prior)
